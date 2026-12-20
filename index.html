@@ -4,43 +4,83 @@
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PW QR Scanner</title>
+
   <style>
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       font-family: Arial, sans-serif;
       text-align: center;
       background: #f2f2f2;
-      padding: 20px;
+      margin: 0;
+      padding: 15px;
     }
+
     .box {
       background: white;
       padding: 20px;
       border-radius: 12px;
+      width: 100%;
       max-width: 500px;
       margin: auto;
     }
+
     video {
       width: 100%;
+      max-height: 55vh;
       margin-top: 15px;
       border-radius: 10px;
       background: #111;
+      object-fit: cover;
     }
+
     button {
-      padding: 12px 22px;
-      margin: 10px;
+      padding: 12px 18px;
+      margin: 8px 4px;
       border: 0;
       border-radius: 6px;
       color: white;
       background: #168b45;
       font-size: 16px;
+      cursor: pointer;
     }
-    #stopBtn { background: #d32f2f; }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    #stopBtn {
+      background: #d32f2f;
+    }
+
+    #copyBtn {
+      background: #1976d2;
+      display: none;
+    }
+
     #status {
       overflow-wrap: anywhere;
       margin: 15px 0;
+      line-height: 1.5;
+    }
+
+    #scannedNumber {
+      width: 100%;
+      padding: 12px;
+      font-size: 18px;
+      text-align: center;
+      margin-top: 10px;
+      border: 1px solid #aaa;
+      border-radius: 6px;
     }
   </style>
 </head>
+
 <body>
+
   <div class="box">
     <h2>PW QR Scanner</h2>
     <p>Start camera and scan student QR code.</p>
@@ -49,9 +89,20 @@
     <button id="stopBtn" disabled>Stop Camera</button>
 
     <video id="video" autoplay playsinline muted></video>
+
     <canvas id="canvas" hidden></canvas>
 
     <h3 id="status">Ready to scan</h3>
+
+    <input
+      type="text"
+      id="scannedNumber"
+      placeholder="Scanned Registration Number"
+      readonly
+      style="display:none;"
+    >
+
+    <button id="copyBtn">Copy Registration Number</button>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
@@ -60,25 +111,39 @@
     const video = document.getElementById('video');
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
+
     const statusText = document.getElementById('status');
     const startBtn = document.getElementById('startBtn');
     const stopBtn = document.getElementById('stopBtn');
+    const scannedNumber = document.getElementById('scannedNumber');
+    const copyBtn = document.getElementById('copyBtn');
 
     let stream = null;
     let scanning = false;
     let frameId = null;
     let scanned = false;
 
+    // ---------------- START CAMERA ----------------
+
     async function startCamera() {
       try {
         stopCamera();
         scanned = false;
 
+        scannedNumber.style.display = 'none';
+        copyBtn.style.display = 'none';
+
         statusText.textContent = 'Requesting camera permission...';
 
         if (!navigator.mediaDevices ||
             !navigator.mediaDevices.getUserMedia) {
-          throw new Error('Camera API unavailable. Open this HTTPS page in Chrome.');
+          throw new Error(
+            'Camera API unavailable. Please open this HTTPS page in Chrome.'
+          );
+        }
+
+        if (typeof jsQR !== 'function') {
+          throw new Error('QR scanner library could not be loaded.');
         }
 
         try {
@@ -96,74 +161,127 @@
         }
 
         video.srcObject = stream;
+        video.style.display = 'block';
+
         await video.play();
 
         scanning = true;
         startBtn.disabled = true;
         stopBtn.disabled = false;
-        statusText.textContent = 'Camera active. Show QR code.';
+
+        statusText.textContent =
+          'Camera active. Show student QR code.';
 
         scanFrame();
 
       } catch (error) {
         statusText.textContent =
-          'Camera error: ' + error.name + ' - ' + error.message;
+          'Camera Error: ' + error.name + ' - ' + error.message;
+
         stopCamera();
       }
     }
+
+    // ---------------- SCAN QR ----------------
 
     function scanFrame() {
       if (!scanning || scanned) return;
 
       if (video.readyState === video.HAVE_ENOUGH_DATA) {
+
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
 
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        if (canvas.width > 0 && canvas.height > 0) {
 
-        const image = ctx.getImageData(
-          0, 0, canvas.width, canvas.height
-        );
+          ctx.drawImage(
+            video,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          );
 
-        const code = jsQR(
-          image.data,
-          image.width,
-          image.height,
-          { inversionAttempts: 'dontInvert' }
-        );
+          const image = ctx.getImageData(
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          );
 
-        if (code && code.data) {
-          scanned = true;
-          const regNumber = code.data.trim();
+          const code = jsQR(
+            image.data,
+            image.width,
+            image.height,
+            { inversionAttempts: 'dontInvert' }
+          );
 
-          statusText.textContent = 'Scanned: ' + regNumber;
+          if (code && code.data) {
 
-          stopCamera();
-          sendResult(regNumber);
-          return;
+            const regNumber = code.data.trim();
+
+            scanned = true;
+
+            stopCamera();
+
+            scannedNumber.value = regNumber;
+            scannedNumber.style.display = 'block';
+
+            statusText.textContent =
+              'QR Scanned Successfully: ' + regNumber;
+
+            copyBtn.style.display = 'inline-block';
+
+            sendResult(regNumber);
+            return;
+          }
         }
       }
 
       frameId = requestAnimationFrame(scanFrame);
     }
 
+    // ---------------- SEND TO ORIGINAL APP ----------------
+
     function sendResult(regNumber) {
-      if (!window.opener || window.opener.closed) {
+
+      if (window.opener && !window.opener.closed) {
+
+        window.opener.postMessage({
+          type: 'PW_QR_SCANNED',
+          regNumber: regNumber
+        }, '*');
+
         statusText.textContent =
-          'Original registration page not found. Please reopen scanner from the app.';
-        return;
+          'QR scanned successfully! Registration Number sent to the original page. Return to the registration page and click Register Student Details.';
+
+      } else {
+
+        statusText.textContent =
+          'QR scanned, but original registration page was not found. Copy the number and enter it manually.';
       }
-
-      window.opener.postMessage({
-        type: 'PW_QR_SCANNED',
-        regNumber: regNumber
-      }, '*');
-
-      statusText.textContent =
-        'QR sent to registration page. You can close this tab.';
     }
 
+    // ---------------- COPY NUMBER ----------------
+
+    copyBtn.addEventListener('click', async function() {
+
+      const value = scannedNumber.value;
+
+      try {
+        await navigator.clipboard.writeText(value);
+        statusText.textContent = 'Registration Number copied successfully.';
+      } catch (error) {
+        scannedNumber.select();
+        document.execCommand('copy');
+        statusText.textContent = 'Registration Number copied.';
+      }
+    });
+
+    // ---------------- STOP CAMERA ----------------
+
     function stopCamera() {
+
       scanning = false;
 
       if (frameId) {
@@ -172,7 +290,10 @@
       }
 
       if (stream) {
-        stream.getTracks().forEach(track => track.stop());
+        stream.getTracks().forEach(function(track) {
+          track.stop();
+        });
+
         stream = null;
       }
 
@@ -183,13 +304,18 @@
       stopBtn.disabled = true;
     }
 
+    // ---------------- BUTTON EVENTS ----------------
+
     startBtn.addEventListener('click', startCamera);
+
     stopBtn.addEventListener('click', function() {
       stopCamera();
       statusText.textContent = 'Camera stopped.';
     });
 
     window.addEventListener('pagehide', stopCamera);
+
   </script>
+
 </body>
 </html>
